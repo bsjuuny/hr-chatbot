@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+
+# next.js build output
+.next/
+out/
+
+# env files (secrets)
+.env
+.env.local
+.env*.local
+
+# logs
+logs/
+*.log
+npm-debug.log*
+
+# offline package output
+offline-package/
+*.zip
+
+# OS
+.DS_Store
+Thumbs.db
+
+# editor
+.vscode/
+.idea/
