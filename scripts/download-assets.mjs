@@ -17,45 +17,35 @@ const ROOT = path.resolve(__dirname, '..');
 function download(url, dest) {
   return new Promise((resolve, reject) => {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    const file = fs.createWriteStream(dest);
     const get = url.startsWith('https') ? https : http;
     get.get(url, res => {
       if (res.statusCode === 301 || res.statusCode === 302) {
-        file.close();
-        fs.unlinkSync(dest);
         return download(res.headers.location, dest).then(resolve).catch(reject);
       }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode}`));
+      }
+      const file = fs.createWriteStream(dest);
       res.pipe(file);
       file.on('finish', () => { file.close(); resolve(); });
-    }).on('error', err => {
-      fs.unlinkSync(dest);
-      reject(err);
-    });
+      file.on('error', err => { fs.unlinkSync(dest); reject(err); });
+    }).on('error', reject);
   });
 }
 
+// orioncactus/pretendard 의 GitHub jsdelivr 경로는 저장소 용량 제한(50MB)으로
+// 막혀있어, 같은 내용을 배포하는 npm 패키지 경로(cdn.jsdelivr.net/npm/pretendard)를 사용한다.
+// woff2-subset 디렉터리는 존재하지 않음 — 정적 오프라인 배포이므로 전체 글리프가 포함된
+// woff2(비-subset)를 사용한다 (가중치당 ~700KB, 4종 합계 ~3MB).
+const PRETENDARD_VERSION = '1.3.9';
+const PRETENDARD_BASE = `https://cdn.jsdelivr.net/npm/pretendard@${PRETENDARD_VERSION}/dist/web/static/woff2`;
+
 const ASSETS = [
-  // Pretendard 한국어 폰트 (woff2 — 서브셋, 가장 가벼움)
-  {
-    url: 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-subset.css',
-    dest: 'public/fonts/pretendard.css',
-  },
-  {
-    url: 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/woff2-subset/Pretendard-Regular.woff2',
-    dest: 'public/fonts/Pretendard-Regular.woff2',
-  },
-  {
-    url: 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/woff2-subset/Pretendard-Medium.woff2',
-    dest: 'public/fonts/Pretendard-Medium.woff2',
-  },
-  {
-    url: 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/woff2-subset/Pretendard-SemiBold.woff2',
-    dest: 'public/fonts/Pretendard-SemiBold.woff2',
-  },
-  {
-    url: 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/woff2-subset/Pretendard-Bold.woff2',
-    dest: 'public/fonts/Pretendard-Bold.woff2',
-  },
+  { url: `${PRETENDARD_BASE}/Pretendard-Regular.woff2`, dest: 'public/fonts/Pretendard-Regular.woff2' },
+  { url: `${PRETENDARD_BASE}/Pretendard-Medium.woff2`, dest: 'public/fonts/Pretendard-Medium.woff2' },
+  { url: `${PRETENDARD_BASE}/Pretendard-SemiBold.woff2`, dest: 'public/fonts/Pretendard-SemiBold.woff2' },
+  { url: `${PRETENDARD_BASE}/Pretendard-Bold.woff2`, dest: 'public/fonts/Pretendard-Bold.woff2' },
 ];
 
 console.log('📦 오프라인 자산 다운로드 시작...\n');
