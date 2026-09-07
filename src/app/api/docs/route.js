@@ -1,11 +1,21 @@
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { extractText, ingestDocument, deleteDocument } from '@/lib/ingest';
+import { verifySession, sessionTokenFrom } from '@/lib/adminAuth';
 
 export const runtime = 'nodejs';
 
+function requireAdmin(req) {
+  if (!verifySession(sessionTokenFrom(req))) {
+    return NextResponse.json({ error: '인증 필요' }, { status: 401 });
+  }
+  return null;
+}
+
 // 문서 목록 조회
-export async function GET() {
+export async function GET(req) {
+  const unauthorized = requireAdmin(req);
+  if (unauthorized) return unauthorized;
   try {
     const { rows } = await query(
       `SELECT d.id, d.title, d.filename, d.category, d.created_at,
@@ -24,6 +34,8 @@ export async function GET() {
 
 // 문서 업로드
 export async function POST(req) {
+  const unauthorized = requireAdmin(req);
+  if (unauthorized) return unauthorized;
   try {
     const formData = await req.formData();
     const file = formData.get('file');
@@ -79,6 +91,8 @@ export async function POST(req) {
 
 // 문서 삭제
 export async function DELETE(req) {
+  const unauthorized = requireAdmin(req);
+  if (unauthorized) return unauthorized;
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');

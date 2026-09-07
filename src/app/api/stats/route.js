@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { verifySession, sessionTokenFrom } from '@/lib/adminAuth';
 
 export async function GET(req) {
-  const authHeader = req.headers.get('x-admin-password') || '';
-  if (authHeader !== (process.env.ADMIN_PASSWORD || 'admin1234')) {
+  if (!verifySession(sessionTokenFrom(req))) {
     return NextResponse.json({ error: '인증 필요' }, { status: 401 });
   }
 

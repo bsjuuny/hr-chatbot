@@ -120,9 +120,26 @@ export default function AdminPage() {
       body: JSON.stringify({ password: adminPw }),
     });
     const data = await res.json();
-    if (data.ok) { setAuthed(true); loadDocs(); }
+    if (data.ok) { setAuthed(true); setAdminPw(''); loadDocs(); }
     else setAuthError(data.error || '인증 실패');
   };
+
+  const logout = async () => {
+    await fetch('/api/admin', { method: 'DELETE' }).catch(() => {});
+    setAuthed(false);
+    setStatsData(null);
+    setDocs([]);
+  };
+
+  // 세션 쿠키가 아직 유효하면(새로고침 등) 다시 로그인하지 않아도 되게 한다.
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch('/api/admin');
+        if (res.ok) { setAuthed(true); loadDocs(); }
+      } catch {}
+    })();
+  }, []);
 
   const loadDocs = async () => {
     const [docsRes, statusRes] = await Promise.all([
@@ -139,9 +156,7 @@ export default function AdminPage() {
     setStatsLoading(true);
     setStatsError('');
     try {
-      const res = await fetch('/api/stats', {
-        headers: { 'x-admin-password': adminPw },
-      });
+      const res = await fetch('/api/stats');
       const data = await res.json();
       if (data.ok) setStatsData(data);
       else setStatsError(data.error || '불러오기 실패');
@@ -218,6 +233,7 @@ export default function AdminPage() {
           </div>
           <div style={{ display:'flex', gap:8, alignItems:'center' }}>
             {status && <span className="mode-badge">MODE: {status.mode?.toUpperCase()}</span>}
+            <button className="btn" onClick={logout} style={{ padding:'8px 14px', fontSize:13 }}>로그아웃</button>
             <a href="/" className="btn btn-primary" style={{ textDecoration:'none', padding:'8px 14px' }}>챗봇 열기</a>
           </div>
         </div>

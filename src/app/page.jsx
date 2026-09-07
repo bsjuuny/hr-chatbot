@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { v4 as uuidv4 } from 'uuid';
+import { consumeSSE } from '@/lib/sseClient';
 
 const SUGGESTIONS = [
   '연차휴가는 몇 일 받을 수 있나요?',
@@ -147,12 +148,25 @@ export default function ChatPage() {
 
     // 맥락 전달: 마지막 12개 메시지(6턴)
     const history = messages.slice(-12).map((m) => ({ role: m.role, content: m.content }));
+    const requestId = uuidv4();
+
+    const applyToken = (token) => {
+      setMessages((prev) => prev.map((m) =>
+        m.id === botId ? { ...m, content: m.content + token } : m,
+      ));
+    };
+    const applyDone = (data) => {
+      setMessages((prev) => prev.map((m) =>
+        m.id === botId ? { ...m, sources: data.sources || [], loading: false } : m,
+      ));
+    };
+    const throwOnError = (err) => { throw new Error(err); };
 
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: q, sessionId: getSessionId(), history }),
+        body: JSON.stringify({ message: q, sessionId: getSessionId(), history, requestId }),
       });
 
       if (!res.ok) {
@@ -160,38 +174,22 @@ export default function ChatPage() {
         throw new Error(data.error || '서버 오류');
       }
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n\n');
-        buffer = lines.pop() || '';
-        for (const line of lines) {
-          if (!line.startsWith('data:')) continue;
-          try {
-            const obj = JSON.parse(line.slice(5).trim());
-            if (obj.type === 'token') {
-              setMessages((prev) => prev.map((m) =>
-                m.id === botId ? { ...m, content: m.content + obj.token } : m,
-              ));
-            } else if (obj.type === 'done') {
-              setMessages((prev) => prev.map((m) =>
-                m.id === botId ? { ...m, sources: obj.sources || [], loading: false } : m,
-              ));
-            } else if (obj.type === 'error') {
-              throw new Error(obj.error);
-            }
-          } catch {}
-        }
-      }
+      await consumeSSE(res, { onToken: applyToken, onDone: applyDone, onError: throwOnError });
     } catch (e) {
-      setMessages((prev) => prev.map((m) =>
-        m.id === botId ? { ...m, content: `오류가 발생했습니다: ${e.message}`, loading: false } : m,
-      ));
+      // 네트워크 문제 등으로 연결이 중간에 끊겼을 수 있다 — 같은 requestId로 재개를
+      // 한 번 시도한다(서버는 답변 생성을 계속 진행 중이었을 수 있음).
+      try {
+        const resumeRes = await fetch(`/api/chat/resume?requestId=${requestId}`);
+        if (!resumeRes.ok) throw e;
+        // 재개 스트림은 지금까지 쌓인 내용을 처음부터 다시 흘려보내므로, 화면에
+        // 이미 반영된 내용을 지우고 다시 채운다.
+        setMessages((prev) => prev.map((m) => m.id === botId ? { ...m, content: '' } : m));
+        await consumeSSE(resumeRes, { onToken: applyToken, onDone: applyDone, onError: throwOnError });
+      } catch (e2) {
+        setMessages((prev) => prev.map((m) =>
+          m.id === botId ? { ...m, content: `오류가 발생했습니다: ${e2.message}`, loading: false } : m,
+        ));
+      }
     } finally {
       setLoading(false);
     }
