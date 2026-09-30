@@ -130,6 +130,7 @@ export async function GET(req) {
     `);
     return NextResponse.json({ ok: true, stats: stats[0] });
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    console.error('[admin]', e);
+    return NextResponse.json({ error: '서버 오류가 발생했어요' }, { status: 500 });
   }
 }

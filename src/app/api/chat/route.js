@@ -5,6 +5,7 @@ import { clientIp } from '@/lib/clientIp';
 import { createStream, appendChunk, finishStream, failStream, dropStream } from '@/lib/streamStore';
 import { sseEvent, sseComment, safeController } from '@/lib/sse';
 import { readBodyWithLimit } from '@/lib/readBody';
+import { requireChatAuth } from '@/lib/chatAuth';
 import { MAX_MESSAGE_LENGTH, MAX_HISTORY_ITEM_LENGTH, MAX_HISTORY_LENGTH, truncateToLimit } from '@/lib/limits';
 
 export const runtime = 'nodejs';
@@ -43,6 +44,9 @@ function isValidHistory(history) {
 }
 
 export async function POST(req) {
+  const unauthorized = requireChatAuth(req);
+  if (unauthorized) return unauthorized;
+
   if (inFlightBodyReads >= MAX_CONCURRENT_BODY_READS) {
     return Response.json({ error: '서버가 바빠요. 잠시 후 다시 시도해주세요.' }, { status: 503 });
   }
@@ -156,7 +160,10 @@ export async function POST(req) {
           }
         } catch (err) {
           clearInterval(heartbeat);
-          const msg = failStream(streamEntry, err.message) ? err.message : streamEntry.error || err.message;
+          // 어댑터 오류 원문(외부 API 응답 본문 등)은 서버 로그에만 남기고 클라이언트엔 일반 문구만.
+          console.error('[chat] 답변 생성 실패:', err);
+          const genericMsg = '답변 생성 중 오류가 발생했어요. 잠시 후 다시 시도해주세요.';
+          const msg = failStream(streamEntry, genericMsg) ? genericMsg : streamEntry.error || genericMsg;
           safe.enqueue(encoder.encode(sseEvent('error', { error: msg })));
           safe.close();
         }

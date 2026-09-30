@@ -171,6 +171,14 @@ export default function ChatPage() {
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        // 채팅 비밀번호 쿠키가 없거나 만료됨 — 재개 시도 없이 비밀번호 화면으로 되돌린다.
+        if (res.status === 401 && data.code === 'CHAT_AUTH_REQUIRED') {
+          sessionStorage.removeItem('hr_authed');
+          setMessages((prev) => prev.filter((m) => m.id !== botId && m.id !== userMsg.id));
+          setInput(q);
+          setAuthed(false);
+          return;
+        }
         throw new Error(data.error || '서버 오류');
       }
 

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { readBodyWithLimit } from '@/lib/readBody';
 import { truncateToLimit } from '@/lib/limits';
+import { requireChatAuth } from '@/lib/chatAuth';
 
 export const runtime = 'nodejs';
 
@@ -12,6 +13,9 @@ const MAX_BODY_BYTES = 100_000;
 const BODY_READ_TIMEOUT_MS = 10_000;
 
 export async function POST(req) {
+  const unauthorized = requireChatAuth(req);
+  if (unauthorized) return unauthorized;
+
   let sessionId, question, answer, rating;
   try {
     const bodyText = await readBodyWithLimit(req, MAX_BODY_BYTES, BODY_READ_TIMEOUT_MS);
@@ -34,6 +38,7 @@ export async function POST(req) {
     );
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    console.error('[feedback] 저장 실패:', e);
+    return NextResponse.json({ error: '서버 오류가 발생했어요' }, { status: 500 });
   }
 }

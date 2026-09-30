@@ -28,7 +28,8 @@ export async function GET(req) {
     );
     return NextResponse.json({ documents: rows });
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    console.error('[docs]', e);
+    return NextResponse.json({ error: '서버 오류가 발생했어요' }, { status: 500 });
   }
 }
 
@@ -85,7 +86,8 @@ export async function POST(req) {
 
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    console.error('[docs]', e);
+    return NextResponse.json({ error: '서버 오류가 발생했어요' }, { status: 500 });
   }
 }
 
@@ -101,6 +103,7 @@ export async function DELETE(req) {
     await deleteDocument(id);
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    console.error('[docs]', e);
+    return NextResponse.json({ error: '서버 오류가 발생했어요' }, { status: 500 });
   }
 }

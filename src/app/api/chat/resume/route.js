@@ -1,5 +1,6 @@
 import { getStream } from '@/lib/streamStore';
 import { sseEvent, sseComment, safeController } from '@/lib/sse';
+import { requireChatAuth } from '@/lib/chatAuth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,6 +10,9 @@ export const dynamic = 'force-dynamic';
 const MAX_SUBSCRIBERS_PER_STREAM = 5;
 
 export async function GET(req) {
+  const unauthorized = requireChatAuth(req);
+  if (unauthorized) return unauthorized;
+
   const requestId = new URL(req.url).searchParams.get('requestId');
   if (!requestId) {
     return Response.json({ error: 'requestId가 필요해요' }, { status: 400 });

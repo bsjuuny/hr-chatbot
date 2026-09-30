@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { clientIp } from '@/lib/clientIp';
 import { readBodyWithLimit } from '@/lib/readBody';
+import { chatPassword, createChatToken, chatCookieHeader } from '@/lib/chatAuth';
 
 export const runtime = 'nodejs';
 
@@ -39,7 +40,7 @@ function timingSafeEquals(input, expected) {
 }
 
 export async function POST(req) {
-  const expected = process.env.CHAT_PASSWORD || '';
+  const expected = chatPassword();
   if (!expected) return NextResponse.json({ ok: true });
 
   if (tooManyAttempts(clientIp(req))) {
@@ -57,5 +58,8 @@ export async function POST(req) {
   if (!timingSafeEquals(password, expected)) {
     return NextResponse.json({ error: '비밀번호가 틀립니다' }, { status: 401 });
   }
-  return NextResponse.json({ ok: true });
+  // 채팅 API가 서버 측에서 검증할 httpOnly 쿠키를 내려준다(src/lib/chatAuth.js).
+  const res = NextResponse.json({ ok: true });
+  res.headers.set('Set-Cookie', chatCookieHeader(createChatToken()));
+  return res;
 }
