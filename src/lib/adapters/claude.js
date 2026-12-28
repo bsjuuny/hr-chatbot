@@ -4,6 +4,7 @@
  */
 
 import { query } from '../db.js';
+import { SYSTEM_PROMPT, buildMessages, forExternal } from '../prompt.js';
 
 const API_KEY = () => process.env.CLAUDE_API_KEY || '';
 const MODEL   = () => process.env.CLAUDE_MODEL || 'claude-3-5-haiku-20241022';
@@ -21,7 +22,7 @@ export async function searchChunks(userQuery, topK = 5) {
   if (keywords.length === 0) return [];
   const tsQuery = keywords.map(k => `${k}:*`).join(' | ');
   const { rows } = await query(
-    `SELECT c.content, d.title AS doc_title, d.category,
+    `SELECT c.content, c.document_id, d.title AS doc_title, d.category,
             ts_rank_cd(c.ts_content, to_tsquery('simple', $1)) AS rank
      FROM chunks c
      JOIN documents d ON d.id = c.document_id
@@ -41,16 +42,6 @@ export async function generateAnswer(userQuery, chunks, onToken, history = []) {
     return { answer: msg, sources: [], mode: 'claude' };
   }
 
-  const context = chunks.map((c, i) => `[문서 ${i + 1}: ${c.doc_title}]\n${c.content}`).join('\n\n');
-
-  const systemPrompt = `당신은 회사 인사팀을 돕는 HR 챗봇입니다.
-아래 회사 내규·사규 문서만을 근거로 질문에 답변하세요.
-문서에 없는 내용은 "해당 내용은 등록된 문서에 없습니다"라고 솔직히 말하세요.
-답변은 핵심만 간결하게, 항목이 있으면 목록으로 정리하세요.
-
-[참고 문서]
-${context}`;
-
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -62,11 +53,8 @@ ${context}`;
       model: MODEL(),
       max_tokens: 1024,
       stream: true,
-      system: systemPrompt,
-      messages: [
-        ...history.slice(-6).map((m) => ({ role: m.role === 'bot' ? 'assistant' : 'user', content: m.content })),
-        { role: 'user', content: userQuery },
-      ],
+      system: SYSTEM_PROMPT,
+      messages: buildMessages(userQuery, chunks, history, forExternal),
     }),
   });
 

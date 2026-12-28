@@ -19,6 +19,14 @@ const getSessionId = () => {
   return id;
 };
 
+// 내 기록 삭제에 필요한 토큰. 이 창에만 남고 서버에는 해시만 저장된다.
+const getDeleteToken = () => {
+  if (typeof window === 'undefined') return '';
+  let token = sessionStorage.getItem('hr_delete_token');
+  if (!token) { token = uuidv4(); sessionStorage.setItem('hr_delete_token', token); }
+  return token;
+};
+
 /* ── 비밀번호 게이트 ─────────────────────────── */
 function PasswordGate({ onAuth }) {
   const [pw, setPw] = useState('');
@@ -67,15 +75,19 @@ function PasswordGate({ onAuth }) {
 /* ── 피드백 버튼 ─────────────────────────────── */
 function FeedbackBar({ msgId, question, answer, sessionId }) {
   const [voted, setVoted] = useState(null);
+  const [failed, setFailed] = useState(false);
 
   const vote = async (rating) => {
     if (voted) return;
     setVoted(rating);
-    await fetch('/api/feedback', {
+    setFailed(false);
+    const res = await fetch('/api/feedback', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId, question, answer, rating }),
-    }).catch(() => {});
+      body: JSON.stringify({ sessionId, question, answer, rating, deleteToken: getDeleteToken() }),
+    }).catch(() => null);
+    // 저장하지 못했으면 성공처럼 보이지 않게 되돌리고 다시 누를 수 있게 한다.
+    if (!res?.ok) { setVoted(null); setFailed(true); }
   };
 
   return (
@@ -91,6 +103,7 @@ function FeedbackBar({ msgId, question, answer, sessionId }) {
         title="아쉬움"
         style={{ border:'none', background:'none', cursor: voted ? 'default' : 'pointer', fontSize:14, opacity: voted === -1 ? 1 : voted ? 0.3 : 0.65, transition:'opacity .15s' }}
       >👎</button>
+      {failed && <span style={{ fontSize:11, color:'var(--text-2)' }}>저장하지 못했어요</span>}
       {voted && <span style={{ fontSize:11, color:'var(--text-2)' }}>{voted === 1 ? '감사합니다!' : '개선하겠습니다'}</span>}
     </div>
   );
@@ -102,6 +115,7 @@ export default function ChatPage() {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState(null);
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
   const companyName = process.env.NEXT_PUBLIC_COMPANY_NAME || '회사';
@@ -113,6 +127,22 @@ export default function ChatPage() {
     const ok = sessionStorage.getItem('hr_authed');
     setAuthed(ok === '1');
   }, [chatPwRequired]);
+
+  useEffect(() => {
+    fetch('/api/history').then((r) => (r.ok ? r.json() : null)).then(setNotice).catch(() => {});
+  }, []);
+
+  const deleteHistory = async () => {
+    if (!confirm('이 창에서 남긴 대화 기록과 피드백을 서버에서 삭제할까요?')) return;
+    const res = await fetch(`/api/history?sessionId=${getSessionId()}`, {
+      method: 'DELETE',
+      headers: { 'x-delete-token': getDeleteToken() },
+    }).catch(() => null);
+    if (!res?.ok) { alert('삭제하지 못했습니다. 잠시 후 다시 시도해주세요.'); return; }
+    sessionStorage.removeItem('hr_session');
+    sessionStorage.removeItem('hr_delete_token');
+    setMessages([]);
+  };
 
   const handleAuth = () => {
     sessionStorage.setItem('hr_authed', '1');
@@ -166,7 +196,7 @@ export default function ChatPage() {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: q, sessionId: getSessionId(), history, requestId }),
+        body: JSON.stringify({ message: q, sessionId: getSessionId(), deleteToken: getDeleteToken(), history, requestId }),
       });
 
       if (!res.ok) {
@@ -229,6 +259,9 @@ export default function ChatPage() {
         <div className="header-actions">
           <button className="btn-icon" onClick={() => setMessages([])} title="새 대화">
             새 대화
+          </button>
+          <button className="btn-icon" onClick={deleteHistory} disabled={loading} title="이 창의 서버 기록 삭제">
+            내 기록 삭제
           </button>
           <a className="btn-icon" href="/admin" style={{ textDecoration:'none' }}>관리</a>
         </div>
@@ -300,6 +333,11 @@ export default function ChatPage() {
           <button className="btn-send" onClick={() => send()} disabled={loading || !input.trim()}>↑</button>
         </div>
         <div className="input-hint">등록된 문서 기반으로 답변 · 민감 정보는 입력하지 마세요</div>
+        <div className="input-hint">
+          질문·답변·피드백은 서버에 저장되며 관리자가 통계(질문 내용 포함)로 볼 수 있습니다
+          {notice?.retentionDays ? ` · ${notice.retentionDays}일 뒤 삭제` : ''}
+          {notice?.externalProvider ? ` · 질문과 관련 문서 발췌가 국외 AI 서비스(${notice.externalProvider})로 전송됩니다` : ''}
+        </div>
       </div>
     </div>
   );

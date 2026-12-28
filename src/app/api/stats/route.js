@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { verifySession, sessionTokenFrom } from '@/lib/adminAuth';
+import { maskText } from '@/lib/pii-guard.mjs';
 
 export async function GET(req) {
   if (!verifySession(sessionTokenFrom(req))) {
@@ -57,7 +58,8 @@ export async function GET(req) {
     return NextResponse.json({
       ok: true,
       daily,
-      topQuestions: topQ,
+      // 질문 원문에 적힌 연락처·번호는 가려서 보여준다.
+      topQuestions: topQ.map((q) => ({ ...q, content: maskText(q.content) })),
       feedback: fbStats[0] || { good: 0, bad: 0, total: 0 },
       noMatchCount: Number(noMatch[0]?.cnt || 0),
       totalSessions: Number(sessions[0]?.cnt || 0),

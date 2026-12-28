@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { readBodyWithLimit } from '@/lib/readBody';
-import { truncateToLimit } from '@/lib/limits';
+import { truncateToLimit, storableAnswer } from '@/lib/limits';
 import { requireChatAuth } from '@/lib/chatAuth';
+import { ownerHash } from '@/lib/owner';
+import { schemaError } from '@/lib/schema';
 
 export const runtime = 'nodejs';
 
@@ -16,10 +18,10 @@ export async function POST(req) {
   const unauthorized = requireChatAuth(req);
   if (unauthorized) return unauthorized;
 
-  let sessionId, question, answer, rating;
+  let sessionId, question, answer, rating, deleteToken;
   try {
     const bodyText = await readBodyWithLimit(req, MAX_BODY_BYTES, BODY_READ_TIMEOUT_MS);
-    ({ sessionId, question, answer, rating } = JSON.parse(bodyText));
+    ({ sessionId, question, answer, rating, deleteToken } = JSON.parse(bodyText));
   } catch (err) {
     if (err?.tooLarge) return NextResponse.json({ error: '요청이 너무 커요' }, { status: 413 });
     if (err?.timedOut) return NextResponse.json({ error: '요청이 너무 오래 걸려서 취소됐어요' }, { status: 408 });
@@ -30,11 +32,17 @@ export async function POST(req) {
     return NextResponse.json({ error: '잘못된 요청' }, { status: 400 });
   }
 
+  const outdated = await schemaError();
+  if (outdated) return outdated;
+
   try {
     await query(
-      `INSERT INTO feedback (session_id, question, answer, rating)
-       VALUES ($1, $2, $3, $4)`,
-      [sessionId || null, truncateToLimit(question), truncateToLimit(answer), rating],
+      // 근거 문서는 화면이 아니라 이 세션에 저장된 답변에서 가져온다.
+      `INSERT INTO feedback (session_id, question, answer, rating, owner_hash, source_document_ids)
+       VALUES ($1, $2, $3, $4, $5, ARRAY(
+         SELECT DISTINCT unnest(source_document_ids) FROM chat_sessions
+         WHERE session_id = $1 AND role = 'assistant' AND content = $3))`,
+      [sessionId || null, truncateToLimit(question), storableAnswer(answer), rating, ownerHash(deleteToken)],
     );
     return NextResponse.json({ ok: true });
   } catch (e) {

@@ -27,6 +27,7 @@ export async function searchChunks(userQuery, topK = 5) {
   const { rows } = await query(
     `SELECT
        c.content,
+       c.document_id,
        d.title AS doc_title,
        d.category,
        ts_rank_cd(c.ts_content, query) AS rank

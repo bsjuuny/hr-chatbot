@@ -11,7 +11,8 @@ import crypto from 'node:crypto';
  * 메모리에 보관하지 않으므로 서버 재시작 후에도 유효하고, HMAC 키를 CHAT_PASSWORD
  * 에서 유도하므로 비밀번호를 바꾸면 기존 쿠키는 전부 무효가 된다.
  *
- * CHAT_PASSWORD가 비어 있으면 어떤 검사도 하지 않는다(기존과 동일하게 공개).
+ * CHAT_PASSWORD가 비어 있으면 개발 모드에서는 검사하지 않고, 운영 모드(NODE_ENV=production)
+ * 에서는 ALLOW_PUBLIC_CHAT=true 를 명시하지 않는 한 모든 요청을 거부한다.
  */
 
 export const CHAT_COOKIE = 'hr_chat_auth';
@@ -61,12 +62,20 @@ function chatTokenFrom(req) {
   return match?.[1];
 }
 
+/** 운영 모드인데 비밀번호가 없고 공개 허용도 없으면 503 Response, 아니면 null. */
+export function publicChatBlocked() {
+  if (isChatPasswordEnabled()) return null;
+  if (process.env.NODE_ENV !== 'production' || process.env.ALLOW_PUBLIC_CHAT === 'true') return null;
+  console.error('[chatAuth] CHAT_PASSWORD가 없어 요청을 거부합니다(의도한 공개라면 ALLOW_PUBLIC_CHAT=true)');
+  return Response.json({ error: '채팅 접근 설정이 끝나지 않았어요. 관리자에게 문의해주세요.' }, { status: 503 });
+}
+
 /**
  * CHAT_PASSWORD가 설정돼 있는데 유효한 쿠키가 없으면 401 Response를, 통과면 null을
  * 반환한다. code: 'CHAT_AUTH_REQUIRED'로 UI가 비밀번호 화면으로 되돌아가게 한다.
  */
 export function requireChatAuth(req) {
-  if (!isChatPasswordEnabled()) return null;
+  if (!isChatPasswordEnabled()) return publicChatBlocked();
   if (verifyChatToken(chatTokenFrom(req))) return null;
   return Response.json(
     { error: '접근 비밀번호 인증이 필요해요', code: 'CHAT_AUTH_REQUIRED' },

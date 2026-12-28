@@ -6,7 +6,11 @@ import { createStream, appendChunk, finishStream, failStream, dropStream } from 
 import { sseEvent, sseComment, safeController } from '@/lib/sse';
 import { readBodyWithLimit } from '@/lib/readBody';
 import { requireChatAuth } from '@/lib/chatAuth';
-import { MAX_MESSAGE_LENGTH, MAX_HISTORY_ITEM_LENGTH, MAX_HISTORY_LENGTH, truncateToLimit } from '@/lib/limits';
+import { MAX_MESSAGE_LENGTH, MAX_HISTORY_ITEM_LENGTH, MAX_HISTORY_LENGTH, storableAnswer } from '@/lib/limits';
+import { maybePurge } from '@/lib/retention';
+import { verifiedHistory } from '@/lib/history';
+import { ownerHash } from '@/lib/owner';
+import { schemaError } from '@/lib/schema';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -51,12 +55,12 @@ export async function POST(req) {
     return Response.json({ error: '서버가 바빠요. 잠시 후 다시 시도해주세요.' }, { status: 503 });
   }
 
-  let message, sessionId, history, requestId;
+  let message, sessionId, history, requestId, deleteToken;
   inFlightBodyReads += 1;
   try {
     try {
       const bodyText = await readBodyWithLimit(req, MAX_BODY_BYTES, BODY_READ_TIMEOUT_MS);
-      ({ message, sessionId, history = [], requestId } = JSON.parse(bodyText));
+      ({ message, sessionId, history = [], requestId, deleteToken } = JSON.parse(bodyText));
     } catch (err) {
       if (err?.tooLarge) {
         return Response.json({ error: '요청이 너무 커요' }, { status: 413 });
@@ -83,6 +87,9 @@ export async function POST(req) {
     return Response.json({ error: 'requestId가 필요해요' }, { status: 400 });
   }
 
+  const outdated = await schemaError();
+  if (outdated) return outdated;
+
   // 중복 요청인지 먼저 확인 — 순서를 바꾸면(할당량 체크를 먼저 하면) 같은
   // requestId로 반복 요청하는 것만으로 실제 생성 없이 할당량이 소진된다.
   const streamEntry = createStream(requestId);
@@ -98,14 +105,18 @@ export async function POST(req) {
   }
 
   const trimmedMessage = message.trim();
+  maybePurge();
+  // 화면이 보낸 봇 발화는 서버에 저장된 것만 인정한다(이번 질문을 저장하기 전에 확인).
+  const safeHistory = await verifiedHistory(sessionId, history);
 
+  const owner = ownerHash(deleteToken);
   if (sessionId) {
     await query(
-      `INSERT INTO chat_sessions (session_id, role, content)
-       VALUES ($1, 'user', $2)
+      `INSERT INTO chat_sessions (session_id, role, content, owner_hash)
+       VALUES ($1, 'user', $2, $3)
        ON CONFLICT DO NOTHING`,
-      [sessionId, trimmedMessage],
-    ).catch(() => {});
+      [sessionId, trimmedMessage, owner],
+    ).catch((e) => console.error('[chat] 기록 저장 실패:', e.code || e.name));
   }
 
   const encoder = new TextEncoder();
@@ -130,7 +141,7 @@ export async function POST(req) {
       (async () => {
         try {
           const chunks = await searchChunks(trimmedMessage, 5);
-          const result = await generateAnswer(trimmedMessage, chunks, onToken, history);
+          const result = await generateAnswer(trimmedMessage, chunks, onToken, safeHistory);
 
           // AI_MODE=search처럼 토큰 스트리밍 없이 answer를 한 번에 반환하는
           // 어댑터를 위한 보정 — 지금까지 흘려보낸 토큰이 하나도 없으면 전체
@@ -153,10 +164,11 @@ export async function POST(req) {
           const fullAnswer = streamEntry.chunks.join('');
           if (sessionId && fullAnswer) {
             await query(
-              `INSERT INTO chat_sessions (session_id, role, content)
-               VALUES ($1, 'assistant', $2)`,
-              [sessionId, truncateToLimit(fullAnswer)],
-            ).catch(() => {});
+              `INSERT INTO chat_sessions (session_id, role, content, source_document_ids, owner_hash)
+               VALUES ($1, 'assistant', $2, $3::uuid[], $4)`,
+              // 문서를 삭제할 때 이 답변도 지울 수 있게 근거 문서를 남긴다.
+              [sessionId, storableAnswer(fullAnswer), [...new Set(chunks.map((c) => c.document_id).filter(Boolean))], owner],
+            ).catch((e) => console.error('[chat] 기록 저장 실패:', e.code || e.name));
           }
         } catch (err) {
           clearInterval(heartbeat);

@@ -8,6 +8,15 @@ export const MAX_MESSAGE_LENGTH = 2000; // 사용자가 지금 입력하는 메�
 export const MAX_HISTORY_ITEM_LENGTH = 8000;
 export const MAX_HISTORY_LENGTH = 40;
 
+// search 모드 답변은 문서 발췌 원문이라 대화 기록·피드백에 복사하지 않는다
+// (문서를 지워도 사본이 남는 것을 막는다).
+export const EXCERPT_ANSWER_PREFIX = '📄 관련 규정에서';
+export const EXCERPT_PLACEHOLDER = '📄 관련 규정 발췌 답변(원문은 저장하지 않음)';
+
+export function storableAnswer(answer) {
+  return answer.startsWith(EXCERPT_ANSWER_PREFIX) ? EXCERPT_PLACEHOLDER : truncateToLimit(answer);
+}
+
 /**
  * text.slice(0, maxLength)는 JS 문자열이 UTF-16이라 서로게이트 쌍(이모지 등)의
  * 정확히 가운데를 자를 수 있다 — 그 결과(짝 잃은 상위 서로게이트)는 JSON/SSE로

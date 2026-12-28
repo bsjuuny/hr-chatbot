@@ -18,7 +18,7 @@ Cafe24 콘솔에서 인바운드 규칙을 추가하지 않으면 외부 접속�
 | 포트 | 용도 | 허용 IP |
 |------|------|---------|
 | 22 | SSH 관리 접속 | 내 PC 공인 IP만 (전체 허용 금지) |
-| 80 | HTTP | 전체(0.0.0.0/0) |
+| 80 | HTTPS로 넘기기·인증서 발급 | 전체(0.0.0.0/0) |
 | 443 | HTTPS | 전체(0.0.0.0/0) |
 
 > 3001(hr-chatbot 내부 포트)은 nginx가 내부에서만 프록시하므로 외부에 열 필요 없음.
@@ -118,9 +118,12 @@ ADMIN_PASSWORD=관리자비밀번호
 COMPANY_NAME=회사명
 NEXT_PUBLIC_COMPANY_NAME=회사명
 
-# 채팅 비밀번호 게이트 (선택)
-CHAT_PASSWORD=
-NEXT_PUBLIC_CHAT_PW_REQUIRED=false
+# 채팅 비밀번호 (운영 모드에서 필수. 비우면 채팅이 503)
+CHAT_PASSWORD=채팅비밀번호
+NEXT_PUBLIC_CHAT_PW_REQUIRED=true   # 빌드에 들어가는 값이라 바꾸면 다시 빌드
+
+# nginx 한 대 뒤(6번). 없으면 전 직원이 호출 상한을 함께 쓴다
+TRUSTED_PROXY_HOPS=1
 ```
 
 ---
@@ -145,6 +148,7 @@ bash scripts/deploy.sh
 # 기본 default 사이트 비활성화 (80번 포트 충돌 방지)
 sudo rm -f /etc/nginx/sites-enabled/default
 
+# 인증서를 먼저 발급한다(설정 파일이 인증서 경로를 참조한다. 9번 참고)
 sudo cp scripts/nginx-hr-chatbot.conf /etc/nginx/conf.d/hr-chatbot.conf
 
 # 파일 열어서 도메인 수정
@@ -180,11 +184,52 @@ pm2 delete hr-chatbot             # PM2에서 제거
 
 ---
 
-## 9. SSL 인증서 (HTTPS, 선택)
+## 9. SSL 인증서 (HTTPS, 필수)
+
+HTTPS 없이 열지 않는다. 비밀번호와 대화가 평문으로 오가고, 운영 모드 쿠키는 `Secure`라
+HTTP에서는 로그인도 되지 않는다. **6번(nginx 설정) 전에** 인증서를 발급한다.
 
 ```bash
-sudo apt install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d your-domain.com
+sudo apt install -y certbot
+sudo systemctl stop nginx
+sudo certbot certonly --standalone -d your-domain.com \
+  --pre-hook "systemctl stop nginx" --post-hook "systemctl start nginx"
+sudo systemctl start nginx
 ```
 
-certbot이 nginx 설정을 자동으로 HTTPS로 수정합니다.
+standalone 방식은 갱신 때도 80 포트가 비어 있어야 해서 위 두 hook 을 함께 저장한다(갱신하는 동안 잠깐 끊긴다).
+**확인 필요:** 이 서버에서 자동 갱신 타이머가 켜져 있는지와 `sudo certbot renew --dry-run` 결과를 직접 확인한다.
+
+`scripts/nginx-hr-chatbot.conf`의 도메인과 인증서 경로를 실제 값으로 바꿔 적용한 뒤
+`curl -I http://your-domain.com` 이 301을 돌려주는지 확인한다. 폐쇄망은 사내 CA 인증서를 쓴다.
+
+---
+
+## 10. 접근·보유 설정
+
+| 환경변수 | 기본값 | 설명 |
+|---|---|---|
+| `CHAT_PASSWORD` | 없음 | 운영 모드에서 비어 있으면 채팅 요청을 모두 거부한다(503) |
+| `ALLOW_PUBLIC_CHAT` | 없음 | `true`면 비밀번호 없이 공개한다(망 접근이 이미 통제될 때만) |
+| `HOST` | `127.0.0.1`(ecosystem) | nginx 없이 직접 접속을 받아야 할 때만 바꾼다. `.env.local`이 아니라 PM2를 시작하는 셸에서 지정 |
+| `TRUSTED_PROXY_HOPS` | 없음 | nginx 한 대 뒤라면 `1`로 설정한다. 없으면 모든 사용자가 IP 제한을 함께 쓴다 |
+| `HISTORY_RETENTION_DAYS` | 없음(자동 삭제 안 함) | 대화 기록·피드백 보유 일수. 권장 `90`. 설정하면 지난 행은 되돌릴 수 없이 삭제된다 |
+| `MASK_EXTERNAL_PII` | 켬 | `claude`/`openai` 모드에서 전화·이메일 등을 가려 보낸다. `false`로 끔 |
+
+설정은 `.env.local`에 쓴다. 셸에 같은 이름이 있으면 셸 값이 우선한다.
+켜기 전에 `node scripts/purge-history.mjs`로 지워질 건수를 확인한다.
+
+`node scripts/purge-history.mjs`는 지울 건수만 보고하고, `--apply`를 붙여야 삭제한다.
+
+`--apply`(삭제·가림)와 보유 기간 설정은 되돌릴 수 없다. 먼저 백업한다.
+
+```bash
+umask 077
+pg_dump -h localhost -U hr_user -d hr_chatbot -t chat_sessions -t feedback -f history-backup-$(date +%Y%m%d).sql
+```
+
+백업 파일에도 대화 내용이 들어 있으므로 같은 보유 기간이 지나면 지운다.
+관리자 작업의 성공·실패는 `logs/audit.log`에 남는다(IP는 뒷자리를 지운 값, 1MB마다 회전해 5개 보관).
+
+기존 DB는 앱을 바꾸기 전에 `node scripts/setup-db.mjs`를 한 번 더 실행한다(새 열 추가, 다시 실행해도 안전).
+예전에 저장된 발췌 원문은 `node scripts/scrub-history.mjs`로 건수를 확인하고 `--apply`로 가린다.

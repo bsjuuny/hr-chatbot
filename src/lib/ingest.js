@@ -75,6 +75,7 @@ export async function ingestDocument({ title, filename, mimeType, category, text
 
   // 3. 청크 저장 (임베딩 포함 시도)
   let embeddedCount = 0;
+  let embeddingFailed = 0;
   for (let i = 0; i < chunks.length; i++) {
     let embedding = null;
     try {
@@ -82,6 +83,7 @@ export async function ingestDocument({ title, filename, mimeType, category, text
       if (embedding) embeddedCount++;
     } catch (e) {
       // 임베딩 실패해도 FTS로 검색 가능하므로 계속
+      embeddingFailed++;
     }
 
     if (embedding) {
@@ -104,12 +106,22 @@ export async function ingestDocument({ title, filename, mimeType, category, text
     documentId: doc.id,
     chunks: chunks.length,
     embedded: embeddedCount,
+    embeddingFailed,
   };
 }
 
 /**
- * 문서 삭제 (cascades to chunks)
+ * 문서 삭제 (cascades to chunks). 이 문서를 근거로 한 답변·피드백과, 발췌가 복사된 옛 행도 지운다.
  */
 export async function deleteDocument(documentId) {
+  // 청크가 남아 있는 동안 비교해야 하므로 문서보다 먼저 지운다.
+  const containsChunk = (column) =>
+    `EXISTS (SELECT 1 FROM chunks c WHERE c.document_id = $1 AND strpos(${column}, btrim(c.content)) > 0)`;
+  await query(
+    `DELETE FROM chat_sessions WHERE role = 'assistant'
+       AND ($1::uuid = ANY(source_document_ids) OR ${containsChunk('chat_sessions.content')})`,
+    [documentId],
+  );
+  await query(`DELETE FROM feedback WHERE $1::uuid = ANY(source_document_ids) OR ${containsChunk('feedback.answer')}`, [documentId]);
   await query('DELETE FROM documents WHERE id = $1', [documentId]);
 }

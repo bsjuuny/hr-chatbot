@@ -4,6 +4,7 @@
  */
 
 import { query } from '../db.js';
+import { SYSTEM_PROMPT, buildMessages, forExternal } from '../prompt.js';
 
 const API_KEY    = () => process.env.OPENAI_API_KEY    || '';
 const MODEL      = () => process.env.OPENAI_MODEL      || 'gpt-4o-mini';
@@ -14,7 +15,7 @@ export async function embed(text) {
   const res = await fetch('https://api.openai.com/v1/embeddings', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${API_KEY()}` },
-    body: JSON.stringify({ model: EMBED_MODEL(), input: text }),
+    body: JSON.stringify({ model: EMBED_MODEL(), input: forExternal(text) }),
   });
   if (!res.ok) throw new Error(`OpenAI embed 오류: ${res.status}`);
   const data = await res.json();
@@ -30,7 +31,7 @@ export async function searchChunks(userQuery, topK = 5) {
   if (embedding) {
     const vectorStr = `[${embedding.join(',')}]`;
     const { rows } = await query(
-      `SELECT c.content, d.title AS doc_title, d.category,
+      `SELECT c.content, c.document_id, d.title AS doc_title, d.category,
               1 - (c.embedding <=> $1::vector) AS rank
        FROM chunks c JOIN documents d ON d.id = c.document_id
        WHERE c.embedding IS NOT NULL
@@ -44,7 +45,7 @@ export async function searchChunks(userQuery, topK = 5) {
   if (keywords.length === 0) return [];
   const tsQuery = keywords.map(k => `${k}:*`).join(' | ');
   const { rows } = await query(
-    `SELECT c.content, d.title AS doc_title, d.category,
+    `SELECT c.content, c.document_id, d.title AS doc_title, d.category,
             ts_rank_cd(c.ts_content, to_tsquery('simple', $1)) AS rank
      FROM chunks c JOIN documents d ON d.id = c.document_id
      WHERE c.ts_content @@ to_tsquery('simple', $1)
@@ -63,8 +64,6 @@ export async function generateAnswer(userQuery, chunks, onToken, history = []) {
     return { answer: msg, sources: [], mode: 'openai' };
   }
 
-  const context = chunks.map((c, i) => `[문서 ${i + 1}: ${c.doc_title}]\n${c.content}`).join('\n\n');
-
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${API_KEY()}` },
@@ -72,12 +71,8 @@ export async function generateAnswer(userQuery, chunks, onToken, history = []) {
       model: MODEL(),
       stream: true,
       messages: [
-        {
-          role: 'system',
-          content: `당신은 회사 인사팀을 돕는 HR 챗봇입니다.\n아래 회사 내규·사규 문서만을 근거로 질문에 답변하세요.\n문서에 없는 내용은 솔직히 알 수 없다고 말하세요.\n\n[참고 문서]\n${context}`,
-        },
-        ...history.slice(-6).map((m) => ({ role: m.role === 'bot' ? 'assistant' : 'user', content: m.content })),
-        { role: 'user', content: userQuery },
+        { role: 'system', content: SYSTEM_PROMPT },
+        ...buildMessages(userQuery, chunks, history, forExternal),
       ],
     }),
   });

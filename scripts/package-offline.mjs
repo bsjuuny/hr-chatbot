@@ -72,12 +72,13 @@ if (fs.existsSync(nmSrc)) {
 // 시작 스크립트 생성
 const startScript = `@echo off
 echo HR 챗봇 시작 중...
-node node_modules/.bin/next start -p 3000
+if not defined HOST set HOST=127.0.0.1
+node node_modules/.bin/next start -p 3000 -H %HOST%
 pause
 `;
 const startScriptLinux = `#!/bin/bash
 echo "HR 챗봇 시작 중..."
-node node_modules/.bin/next start -p 3000
+node node_modules/.bin/next start -p 3000 -H "\${HOST:-127.0.0.1}"
 `;
 fs.writeFileSync(path.join(OUT, 'start.bat'), startScript);
 fs.writeFileSync(path.join(OUT, 'start.sh'), startScriptLinux);
@@ -94,7 +95,7 @@ const readme = `# HR 챗봇 오프라인 패키지 (빌드: ${DATE})
 4. 아래 명령을 실행합니다:
 
 \`\`\`
-node scripts/setup-db.mjs      # DB 테이블 생성
+node scripts/setup-db.mjs      # DB 테이블 생성 (기존 DB 도 업데이트 때 다시 실행)
 \`\`\`
 
 5. start.sh (Linux) 또는 start.bat (Windows) 로 서버를 시작합니다
@@ -111,6 +112,9 @@ node scripts/setup-db.mjs      # DB 테이블 생성
 | DB_PASSWORD     | 비밀번호                                |
 | ADMIN_PASSWORD  | 관리자 비밀번호                          |
 | COMPANY_NAME    | 회사명                                  |
+| CHAT_PASSWORD   | 채팅 비밀번호(없으면 채팅이 503)          |
+| HISTORY_RETENTION_DAYS | 기록 보유 일수(없으면 자동 삭제 안 함, 권장 90) |
+| TRUSTED_PROXY_HOPS | nginx 한 대 뒤라면 1                  |
 
 ## AI 모드별 추가 설정
 
@@ -121,7 +125,8 @@ node scripts/setup-db.mjs      # DB 테이블 생성
 
 ## 포트
 
-기본 포트: **3000** (방화벽 허용 필요)
+기본 포트: **3000**. 서버는 이 PC(127.0.0.1)에서만 접속을 받습니다.
+직원 접속은 같은 서버의 nginx 로 HTTPS 를 붙여 넘기세요(로그인 쿠키는 HTTPS 에서만 저장됩니다).
 `;
 fs.writeFileSync(path.join(OUT, 'README-DEPLOY.md'), readme);
 

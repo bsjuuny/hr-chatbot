@@ -122,6 +122,12 @@ async function setup() {
     CREATE INDEX IF NOT EXISTS feedback_created_idx ON feedback(created_at)
   `);
 
+  // 기존 DB 보완(여러 번 실행해도 같다). 근거 문서 연결과 삭제 소유 확인에 쓴다.
+  for (const table of ['chat_sessions', 'feedback']) {
+    await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS source_document_ids UUID[]`);
+    await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS owner_hash TEXT`);
+  }
+
   console.log('[setup-db] 테이블 생성 완료');
   console.log('');
   console.log('✅ 설정 완료!');

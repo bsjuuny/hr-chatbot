@@ -11,6 +11,7 @@ import {
 } from '@/lib/adminAuth';
 import { clientIp } from '@/lib/clientIp';
 import { readBodyWithLimit } from '@/lib/readBody';
+import { audit, auditBlocked } from '@/lib/audit';
 
 export const runtime = 'nodejs';
 
@@ -81,6 +82,7 @@ export async function POST(req) {
   const perIpBlocked = tooManyAttempts(ip);
   const globalBlocked = tooManyGlobalAttempts();
   if (perIpBlocked || globalBlocked) {
+    await auditBlocked('admin_login_blocked', { ip, reason: globalBlocked ? 'global' : 'per_ip' });
     return NextResponse.json(
       { ok: false, error: '로그인 시도가 너무 많아요. 잠시 후 다시 시도해주세요.' },
       { status: 429 },
@@ -96,9 +98,11 @@ export async function POST(req) {
   }
 
   if (!verifyPassword(password)) {
+    await audit('admin_login_failed', { ip });
     return NextResponse.json({ ok: false, error: '비밀번호가 틀립니다' }, { status: 401 });
   }
 
+  await audit('admin_login', { ip });
   const token = createSession();
   const res = NextResponse.json({ ok: true });
   res.headers.set('Set-Cookie', sessionCookieHeader(token, 43200));
@@ -107,6 +111,7 @@ export async function POST(req) {
 
 // 로그아웃
 export async function DELETE(req) {
+  if (verifySession(sessionTokenFrom(req))) await audit('admin_logout', { ip: clientIp(req) });
   destroySession(sessionTokenFrom(req));
   const res = NextResponse.json({ ok: true });
   res.headers.set('Set-Cookie', sessionCookieHeader('', 0));
