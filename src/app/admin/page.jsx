@@ -169,7 +169,7 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (authed && tab === 'stats' && !statsData) loadStats();
-  }, [authed, tab]);
+  }, [authed, tab, statsData]);
 
   const handleUpload = async (e) => {
     e.preventDefault();
@@ -340,7 +340,7 @@ export default function AdminPage() {
       {tab === 'stats' && (
         <>
           <div style={{ padding:'16px 24px 0', display:'flex', justifyContent:'flex-end' }}>
-            <button className="btn" onClick={() => { setStatsData(null); loadStats(); }}
+            <button className="btn" onClick={() => { if (statsData) setStatsData(null); else loadStats(); }}
               style={{ fontSize:13, padding:'6px 14px' }}>새로고침</button>
           </div>
 
